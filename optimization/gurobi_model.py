@@ -1,76 +1,135 @@
-"""Generic Gurobi model: maximize (or minimize) metric x subject to constraints a, b, c.
+"""Write your optimization as plain text; Gurobi does the rest.
 
-Each decision variable v_i contributes x_coef[i] to the metric and consumes
-a_coef[i], b_coef[i], c_coef[i] of resources A, B, C:
+Example:
 
-    max   x = sum_i x_coef[i] * v_i
-    s.t.  a:  sum_i a_coef[i] * v_i <= a_limit
-          b:  sum_i b_coef[i] * v_i <= b_limit
-          c:  sum_i c_coef[i] * v_i >= c_min
-          lb_i <= v_i <= ub_i
+    from optimization.gurobi_model import optimize
 
-Replace the values in DEFAULT_CONFIG with your own data.
+    result = optimize(
+        "maximize 5*v1 + 4*v2 + 3*v3",
+        {
+            "a": "2*v1 + 3*v2 + v3 <= 5",
+            "b": "4*v1 + v2 + 2*v3 <= 11",
+            "c": "3*v1 + 4*v2 + 2*v3 >= 2",
+        },
+    )
+
+Rules:
+- Objective starts with "maximize" or "minimize".
+- Constraints use <=, >= or ==; ranges like "1 <= v1 + v2 <= 8" also work.
+- Variables are created from the names you use. By default they are
+  continuous and >= 0; change that with `integer`, `binary`, `bounds`.
+- Linear and quadratic expressions (e.g. "v1*v2", "v1**2") are supported.
 """
 
 from __future__ import annotations
 
+import ast
+import re
+
 import gurobipy as gp
 from gurobipy import GRB
 
-DEFAULT_CONFIG = {
-    "items": ["v1", "v2", "v3"],
-    "x_coef": {"v1": 5.0, "v2": 4.0, "v3": 3.0},  # metric x contribution
-    "a_coef": {"v1": 2.0, "v2": 3.0, "v3": 1.0},
-    "a_limit": 5.0,
-    "b_coef": {"v1": 4.0, "v2": 1.0, "v3": 2.0},
-    "b_limit": 11.0,
-    "c_coef": {"v1": 3.0, "v2": 4.0, "v3": 2.0},
-    "c_min": 2.0,
-    "lb": 0.0,
-    "ub": GRB.INFINITY,
-    "vtype": GRB.CONTINUOUS,  # GRB.INTEGER or GRB.BINARY for discrete decisions
-    "sense": GRB.MAXIMIZE,  # GRB.MINIMIZE to minimize x
-}
+_ALLOWED_NODES = (
+    ast.Expression, ast.BinOp, ast.UnaryOp, ast.Name, ast.Load, ast.Constant,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd,
+)
+_COMPARATORS = re.compile(r"(<=|>=|==)")
 
 
-def build_model(cfg: dict = DEFAULT_CONFIG) -> tuple[gp.Model, gp.tupledict]:
-    items = cfg["items"]
-    m = gp.Model("metric_x")
-
-    v = m.addVars(items, lb=cfg["lb"], ub=cfg["ub"], vtype=cfg["vtype"], name="v")
-
-    m.setObjective(gp.quicksum(cfg["x_coef"][i] * v[i] for i in items), cfg["sense"])
-
-    m.addConstr(gp.quicksum(cfg["a_coef"][i] * v[i] for i in items) <= cfg["a_limit"], name="a")
-    m.addConstr(gp.quicksum(cfg["b_coef"][i] * v[i] for i in items) <= cfg["b_limit"], name="b")
-    m.addConstr(gp.quicksum(cfg["c_coef"][i] * v[i] for i in items) >= cfg["c_min"], name="c")
-
-    return m, v
+def _parse_expr(text: str, model: gp.Model, variables: dict):
+    tree = ast.parse(text.strip(), mode="eval")
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_NODES):
+            raise ValueError(f"Unsupported syntax in '{text}': {type(node).__name__}")
+        if isinstance(node, ast.Name) and node.id not in variables:
+            variables[node.id] = model.addVar(lb=0.0, name=node.id)
+    return eval(compile(tree, "<expr>", "eval"), {"__builtins__": {}}, variables)
 
 
-def solve(cfg: dict = DEFAULT_CONFIG, verbose: bool = False) -> dict:
-    m, v = build_model(cfg)
+def _add_constraint(model, variables, name, text):
+    parts = [p.strip() for p in _COMPARATORS.split(text)]
+    if len(parts) < 3 or len(parts) % 2 == 0:
+        raise ValueError(f"Constraint '{name}' needs <=, >= or ==: '{text}'")
+    sides = [_parse_expr(p, model, variables) for p in parts[0::2]]
+    ops = parts[1::2]
+    for k, (op, lhs, rhs) in enumerate(zip(ops, sides, sides[1:])):
+        cname = name if len(ops) == 1 else f"{name}_{k}"
+        expr = {"<=": lhs <= rhs, ">=": lhs >= rhs, "==": lhs == rhs}[op]
+        if isinstance(lhs * 1.0 - rhs, gp.QuadExpr):
+            model.addQConstr(expr, name=cname)
+        else:
+            model.addConstr(expr, name=cname)
+
+
+def optimize(
+    objective: str,
+    constraints: dict[str, str] | list[str],
+    integer: list[str] = (),
+    binary: list[str] = (),
+    bounds: dict[str, tuple[float | None, float | None]] | None = None,
+    verbose: bool = False,
+) -> dict:
+    """Build and solve the model. Returns status, objective value and solution."""
+    m = gp.Model("optimization")
     m.Params.OutputFlag = int(verbose)
-    m.optimize()
+    variables: dict[str, gp.Var] = {}
 
-    if m.Status != GRB.OPTIMAL:
-        if m.Status == GRB.INFEASIBLE:
-            m.computeIIS()
-            conflicting = [c.ConstrName for c in m.getConstrs() if c.IISConstr]
-            return {"status": "infeasible", "conflicting_constraints": conflicting}
-        return {"status": m.Status}
+    sense_word, _, expr_text = objective.strip().partition(" ")
+    senses = {"maximize": GRB.MAXIMIZE, "max": GRB.MAXIMIZE,
+              "minimize": GRB.MINIMIZE, "min": GRB.MINIMIZE}
+    if sense_word.lower() not in senses:
+        raise ValueError("Objective must start with 'maximize' or 'minimize'")
+    obj_expr = _parse_expr(expr_text, m, variables)
+
+    if isinstance(constraints, list):
+        constraints = {f"c{i}": c for i, c in enumerate(constraints)}
+    for name, text in constraints.items():
+        _add_constraint(m, variables, name, text)
+
+    for name in integer:
+        variables[name].VType = GRB.INTEGER
+    for name in binary:
+        variables[name].VType = GRB.BINARY
+    for name, (lo, hi) in (bounds or {}).items():
+        variables[name].LB = -GRB.INFINITY if lo is None else lo
+        variables[name].UB = GRB.INFINITY if hi is None else hi
+
+    m.setObjective(obj_expr, senses[sense_word.lower()])
+    m.optimize()
+    if m.Status == GRB.INF_OR_UNBD:  # re-solve so Gurobi can tell which it is
+        m.Params.DualReductions = 0
+        m.optimize()
+
+    if m.Status == GRB.INFEASIBLE:
+        m.computeIIS()
+        conflicting = [c.ConstrName for c in m.getConstrs() if c.IISConstr]
+        conflicting += [c.QCName for c in m.getQConstrs() if c.IISQConstr]
+        return {"status": "infeasible", "conflicting_constraints": conflicting}
+    if m.Status == GRB.UNBOUNDED:
+        return {"status": "unbounded"}
+    if m.SolCount == 0:
+        return {"status": f"no solution (gurobi status {m.Status})"}
 
     result = {
-        "status": "optimal",
-        "x": m.ObjVal,
-        "solution": {i: v[i].X for i in cfg["items"]},
+        "status": "optimal" if m.Status == GRB.OPTIMAL else f"gurobi status {m.Status}",
+        "objective": m.ObjVal,
+        "solution": {n: v.X for n, v in variables.items()},
     }
-    if m.IsMIP == 0:  # duals/slacks only meaningful for LPs
+    if not m.IsMIP and not m.IsQP and not m.IsQCP:
         result["shadow_prices"] = {c.ConstrName: c.Pi for c in m.getConstrs()}
         result["slack"] = {c.ConstrName: c.Slack for c in m.getConstrs()}
     return result
 
 
 if __name__ == "__main__":
-    for k, val in solve().items():
+    # ---- State your problem here ----
+    result = optimize(
+        "maximize 5*v1 + 4*v2 + 3*v3",
+        {
+            "a": "2*v1 + 3*v2 + v3 <= 5",
+            "b": "4*v1 + v2 + 2*v3 <= 11",
+            "c": "3*v1 + 4*v2 + 2*v3 >= 2",
+        },
+    )
+    for k, val in result.items():
         print(f"{k}: {val}")
