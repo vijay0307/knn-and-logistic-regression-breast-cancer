@@ -1,27 +1,33 @@
-"""Write your optimization as plain text; Gurobi does the rest.
+"""Single-script Gurobi optimizer.
 
-Example:
-
-    from optimization.gurobi_model import optimize
-
-    result = optimize(
-        "maximize 5*v1 + 4*v2 + 3*v3",
-        {
-            "a": "2*v1 + 3*v2 + v3 <= 5",
-            "b": "4*v1 + v2 + 2*v3 <= 11",
-            "c": "3*v1 + 4*v2 + 2*v3 >= 2",
-        },
-    )
+Edit the "YOUR PROBLEM" section below, then run:
+    python optimization/gurobi_model.py
 
 Rules:
-- Objective starts with "maximize" or "minimize".
-- Constraints use <=, >= or ==; ranges like "1 <= v1 + v2 <= 8" also work.
-- Variables are created from the names you use. By default they are
-  continuous and >= 0; change that with `integer`, `binary`, `bounds`.
+- OBJECTIVE starts with "maximize" or "minimize".
+- CONSTRAINTS use <=, >= or ==; ranges like "1 <= v1 + v2 <= 8" also work.
+- Variables are created from the names you use: continuous and >= 0 unless
+  listed in INTEGER / BINARY or given BOUNDS.
 - Linear and quadratic expressions (e.g. "v1*v2", "v1**2") are supported.
 """
 
 from __future__ import annotations
+
+# ============================ YOUR PROBLEM ============================
+OBJECTIVE = "maximize 5*v1 + 4*v2 + 3*v3"
+
+CONSTRAINTS = {
+    "a": "2*v1 + 3*v2 + v3 <= 5",
+    "b": "4*v1 + v2 + 2*v3 <= 11",
+    "c": "3*v1 + 4*v2 + 2*v3 >= 2",
+}
+
+INTEGER = []   # e.g. ["v1"]
+BINARY = []    # e.g. ["v3"]
+BOUNDS = {}    # e.g. {"v2": (0, 10)}; use None for no limit
+VERBOSE = False
+# ======================================================================
+
 
 import ast
 import re
@@ -122,14 +128,6 @@ def optimize(
 
 
 if __name__ == "__main__":
-    # ---- State your problem here ----
-    result = optimize(
-        "maximize 5*v1 + 4*v2 + 3*v3",
-        {
-            "a": "2*v1 + 3*v2 + v3 <= 5",
-            "b": "4*v1 + v2 + 2*v3 <= 11",
-            "c": "3*v1 + 4*v2 + 2*v3 >= 2",
-        },
-    )
-    for k, val in result.items():
-        print(f"{k}: {val}")
+    result = optimize(OBJECTIVE, CONSTRAINTS, INTEGER, BINARY, BOUNDS, VERBOSE)
+    for key, value in result.items():
+        print(f"{key}: {value}")
