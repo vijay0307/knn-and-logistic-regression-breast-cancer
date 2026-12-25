@@ -61,27 +61,37 @@ def psi_categorical(ref, cur):
     return float(np.sum((c - r) * np.log(c / r)))
 
 
-def load_live(db, since):
+def load_live(db, since, last_n=None):
     with sqlite3.connect(db) as con:
-        df = pd.read_sql("SELECT * FROM predictions WHERE ts >= ?", con, params=(since.isoformat(),))
+        # LIMIT -1 means "no limit" in SQLite
+        df = pd.read_sql("SELECT * FROM predictions WHERE ts >= ? ORDER BY rowid DESC LIMIT ?", con,
+                         params=(since.isoformat(), last_n or -1))
     if df.empty:
         return df, pd.DataFrame()
     return df, pd.DataFrame([json.loads(f) for f in df["features"]])
 
 
-def run(artifact_dir, db, days):
+def run(artifact_dir, db, days, last_n=None, min_rows=MIN_ROWS_FOR_DRIFT):
+    """Check the last `days` of predictions, optionally only the newest `last_n` of them."""
     artifact_dir = Path(artifact_dir)
     meta = json.loads((artifact_dir / "metadata.json").read_text())
     ref = pd.read_csv(artifact_dir / "reference.csv")
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    log, live_X = load_live(db, since)
+    log, live_X = load_live(db, since, last_n)
 
     report = {"generated_at": datetime.now(timezone.utc).isoformat(), "window_days": days,
               "model_version": meta["model_version"], "n_predictions": len(log),
-              "alerts": [], "feature_drift": {}, "prediction_drift": {}, "performance": None}
-    if len(log) < MIN_ROWS_FOR_DRIFT:
-        report["note"] = f"Only {len(log)} predictions in window (< {MIN_ROWS_FOR_DRIFT}); drift not computed."
+              "alerts": [], "alert_details": [], "evaluated": [], "feature_drift": {}, "prediction_drift": {}, "performance": None}
+
+    def alert(category, name, severity, message):
+        report["alerts"].append(message)
+        report["alert_details"].append({"key": f"{category}:{name}", "category": category,
+                                        "severity": severity, "message": message})
+
+    if len(log) < min_rows:
+        report["note"] = f"Only {len(log)} predictions in window (< {min_rows}); drift not computed."
         return report
+    report["evaluated"] += ["feature_drift", "prediction_drift"]
 
     # 1. Feature drift
     for col, kind in meta["features"].items():
@@ -96,7 +106,7 @@ def run(artifact_dir, db, days):
             score = psi_categorical(ref[col].dropna(), live_X[col].dropna())
             report["feature_drift"][col] = {"psi": round(score, 4)}
         if score > PSI_ALERT:
-            report["alerts"].append(f"Feature drift: {col} PSI={score:.3f}")
+            alert("feature_drift", col, "warning", f"Feature drift: {col} PSI={score:.3f}")
     drifted = sum(v["psi"] > PSI_ALERT for v in report["feature_drift"].values())
     report["drifted_feature_share"] = round(drifted / max(len(report["feature_drift"]), 1), 3)
 
@@ -108,12 +118,13 @@ def run(artifact_dir, db, days):
         r, l = float(ref_mix.get(c, 0)), float(live_mix.get(c, 0))
         report["prediction_drift"][c] = {"train_share": round(r, 3), "live_share": round(l, 3)}
         if abs(l - r) > 0.15:
-            report["alerts"].append(f"Prediction drift: class '{c}' {r:.0%} -> {l:.0%}")
+            alert("prediction_drift", c, "warning", f"Prediction drift: class '{c}' {r:.0%} -> {l:.0%}")
     report["mean_confidence"] = round(float(log["confidence"].mean()), 4)
 
     # 3. Live performance (only rows that received ground truth)
     labelled = log.dropna(subset=["actual"])
     if len(labelled) >= MIN_LABELS_FOR_PERF:
+        report["evaluated"].append("performance")
         y, p = labelled["actual"], labelled["prediction"]
         binary = len(classes) == 2
         kw = {"average": "binary", "pos_label": classes[1]} if binary else {"average": "weighted"}
@@ -121,12 +132,14 @@ def run(artifact_dir, db, days):
                 "precision": precision_score(y, p, zero_division=0, **kw),
                 "recall": recall_score(y, p, zero_division=0, **kw),
                 "f1": f1_score(y, p, zero_division=0, **kw)}
+        if binary:
+            live[f"recall_{classes[0]}"] = recall_score(y, p, pos_label=classes[0], zero_division=0)
         live = {k: round(float(v), 4) for k, v in live.items()}
         report["performance"] = {"n_labelled": len(labelled), "live": live, "offline_test": meta["test_metrics"]}
         for k, v in live.items():
             base = meta["test_metrics"].get(k)
             if base is not None and base - v > PERF_DROP_ALERT:
-                report["alerts"].append(f"Performance drop: {k} {base:.3f} -> {v:.3f}")
+                alert("performance", k, "critical", f"Performance drop: {k} {base:.3f} -> {v:.3f}")
     else:
         report["performance"] = {"n_labelled": len(labelled),
                                  "note": f"Need >= {MIN_LABELS_FOR_PERF} labelled rows for live metrics."}

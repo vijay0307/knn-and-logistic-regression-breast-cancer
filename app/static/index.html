@@ -146,8 +146,22 @@
 
     <div class="card"><div class="kpis" id="kpis"></div></div>
 
+    <div class="card">
+      <div class="row">
+        <h2 style="margin:0">Automatic alerts</h2>
+        <span id="alertState"></span>
+        <span style="flex:1"></span>
+        <span class="row" id="simBtns" hidden>
+          <button class="btn" data-drift="1">Simulate normal traffic</button>
+          <button class="btn" data-drift="1.5">Simulate drift</button>
+        </span>
+      </div>
+      <p class="muted" style="margin:8px 0" id="alertNote"></p>
+      <div class="scroll"><table id="eventTable"></table></div>
+    </div>
+
     <div class="card" id="alertsCard">
-      <h2>Alerts</h2>
+      <h2>Checks over the selected window</h2>
       <ul class="alerts" id="alerts"></ul>
     </div>
 
@@ -274,10 +288,33 @@ async function loadMonitoring() {
   try {
     const r = await api(`/monitoring?days=${$("days").value}`);
     renderMonitoring(r);
+    renderAlerts(await api("/alerts"));
   } catch (e) {
     $("monNote").textContent = "Could not load the monitoring report: " + e.message;
   } finally { $("refreshBtn").disabled = false; }
 }
+
+function renderAlerts(a) {
+  $("alertState").innerHTML = a.open.length ? `<span class="pill bad">${a.open.length} firing</span>` : '<span class="pill ok">none firing</span>';
+  $("alertNote").textContent = `Checks the last ${a.window_rows} predictions. `
+    + (a.last_check ? `Last check ${new Date(a.last_check).toLocaleTimeString()}. ` : "First check pending. ")
+    + (a.webhook_configured ? "Changes are sent to the webhook." : "No webhook set (ALERT_WEBHOOK_URL), so alerts only appear here.");
+  $("simBtns").hidden = !a.demo_mode;
+  const cls = (e) => e.status === "resolved" ? "ok" : e.severity === "critical" ? "bad" : "warn";
+  $("eventTable").innerHTML = a.events.length ? "<tr><th>Time</th><th>Status</th><th>Alert</th></tr>"
+    + a.events.slice(0, 12).map((e) => `<tr><td>${new Date(e.ts).toLocaleTimeString()}</td>`
+      + `<td><span class="pill ${cls(e)}">${e.status === "resolved" ? "resolved" : esc(e.severity)}</span></td><td>${esc(e.message)}</td></tr>`).join("")
+    : '<tr><td class="muted">No alert has fired yet.</td></tr>';
+}
+
+$("simBtns").querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+  $("simBtns").querySelectorAll("button").forEach((x) => x.disabled = true);
+  try {
+    await api("/simulate", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({drift: Number(b.dataset.drift)})});
+    await loadMonitoring();
+  } catch (e) { $("alertNote").textContent = "Simulation failed: " + e.message; }
+  finally { $("simBtns").querySelectorAll("button").forEach((x) => x.disabled = false); }
+}));
 
 function renderMonitoring(r) {
   const perf = r.performance || {};

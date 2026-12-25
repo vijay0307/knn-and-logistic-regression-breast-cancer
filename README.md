@@ -66,10 +66,12 @@ curl -X POST localhost:8000/feedback -H 'content-type: application/json' \
 | `GET /` | Web UI |
 | `GET /sample` | Random training row (used by the UI's example button) |
 | `GET /monitoring?days=7` | Drift and live-performance report as JSON |
+| `GET /alerts` | Open alerts and firing/resolved history |
+| `POST /simulate` | Demo traffic. Returns 404 unless `DEMO_MODE=1` |
 
 **Where to host it.** The Docker image runs anywhere containers do: AWS ECS/App Runner, GCP Cloud Run, Azure Container Apps, Kubernetes, Render or Fly.io. For Cloud Run, for example:
 `gcloud run deploy classifier --source . --port 8000`.
-In production, swap SQLite for a managed database (Postgres or BigQuery) so that several replicas can share one prediction log.
+In production, swap SQLite for a managed database (Postgres or BigQuery) so that several replicas can share one prediction log. Run one worker per container, because metrics and the alert loop live in process memory.
 
 ## 3. Monitor performance
 
@@ -94,6 +96,23 @@ python monitoring/monitor.py --days 7     # exits 1 if any alert fires, so it ca
 
 Run it daily with cron, a Kubernetes CronJob, Airflow or `.github/workflows/monitor.yml`. The full report is written to `reports/monitoring.json`.
 
+**C. Automatic alerts**: `app/alerting.py`
+
+The API runs the section B checks on its latest 300 predictions every minute (once there are at least 200), plus p95 latency and error rate over the last 200 requests. It reports only changes: one message when alerts fire, one when they resolve. Failed deliveries are retried on the next cycle.
+
+```bash
+ALERT_WEBHOOK_URL=<your Slack incoming webhook> DEMO_MODE=1 docker compose up --build
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ALERT_WEBHOOK_URL` | none | Receives `{"text": ...}` (Slack-compatible). Treat it as a secret. Without it, alerts only show in the UI and logs |
+| `ALERT_WINDOW_ROWS` | 300 | How many recent predictions to check. Keep it at 200 or more |
+| `ALERT_INTERVAL_SECONDS` | 60 | Time between checks |
+| `DEMO_MODE` | 0 | `1` adds *Simulate normal traffic* and *Simulate drift* buttons to the Monitoring tab |
+
+This loop can't report that the API itself is down. The `ApiDown` rule in `alerts.yml` detects that, but Prometheus needs an Alertmanager to send it anywhere, and this repo doesn't configure one.
+
 **Try it end to end**
 
 ```bash
@@ -107,7 +126,7 @@ python monitoring/monitor.py --days 1                      # PSI alerts, maligna
 
 **When alerts fire:** first check the data, because a broken upstream feed or a changed unit is the most common cause. If the drift is real, retrain on recent labelled data with `train.py`, compare the new model against the current one on the same holdout, and deploy the new image. Roll it out gradually (shadow or canary) and keep the old image tag so you can roll back.
 
-> **Medical note:** in this dataset, missing a *malignant* tumour (a false negative) costs far more than a false alarm. When choosing or tuning a model, put recall on the malignant class first and consider lowering its decision threshold. Don't rely on accuracy alone.
+> **Medical note:** in this dataset, missing a *malignant* tumour (a false negative) costs far more than a false alarm. When choosing or tuning a model, put recall on the malignant class first and consider lowering its decision threshold. Don't rely on accuracy alone. `recall` in the reports is for *benign*; `recall_malignant` is the one to watch.
 
 ## Tests
 

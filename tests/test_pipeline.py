@@ -73,3 +73,52 @@ def test_ui_endpoints(client):
     assert s["actual"] in {"malignant", "benign"} and len(s["features"]) == 30
     assert client.post("/predict", json={"records": [s["features"]]}).status_code == 200
     assert "alerts" in client.get("/monitoring?days=1").json()
+
+
+def test_alert_lifecycle(env, tmp_path, monkeypatch):
+    """Drift fires once, a failed delivery is retried, and normal traffic resolves it."""
+    import app.alerting as alerting
+    from app.main import app
+    monkeypatch.setenv("ARTIFACT_DIR", str(env[0]))
+    monkeypatch.setenv("PREDICTION_DB", str(tmp_path / "p.db"))
+    monkeypatch.setenv("ALERT_WEBHOOK_URL", "http://hook.test")
+    monkeypatch.setenv("DEMO_MODE", "1")
+    sent, broken = [], [True]
+
+    def fake_post(url, json, timeout):
+        if broken[0]:
+            raise ConnectionError
+        sent.append(json["text"])
+        return alerting.httpx.Response(200, request=alerting.httpx.Request("POST", url))
+
+    monkeypatch.setattr(alerting.httpx, "post", fake_post)
+    with TestClient(app) as c:
+        def sim(drift):
+            return c.post("/simulate", json={"drift": drift}).json()
+
+        assert sim(1.0)["open"] == []
+        keys = {a["key"] for a in sim(1.5)["open"]}
+        assert {"feature_drift:mean radius", "performance:recall_malignant"} <= keys or \
+               {"feature_drift:mean radius", "performance:accuracy"} <= keys
+        assert sent == []                       # webhook down
+        broken[0] = False
+        n_events = len(c.get("/alerts").json()["events"])
+        after = sim(1.5)
+        assert len(sent) == 1 and "CRITICAL" in sent[0]     # retried, as one message
+        assert all(e["delivered"] for e in after["events"])
+        assert len(after["events"]) <= n_events + 6         # persistent alerts are not re-fired
+        assert sim(1.0)["open"] == []
+        assert "RESOLVED" in sent[-1]
+
+        for _ in range(20):
+            c.post("/predict", json={"records": [{"foo": 1}]})
+        assert "service:errors" in {a["key"] for a in app_check()["open"]}
+
+
+def app_check():
+    from app.main import state
+    return state["alerter"].check()
+
+
+def test_simulate_is_off_by_default(client):
+    assert client.post("/simulate", json={}).status_code == 404

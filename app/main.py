@@ -9,6 +9,8 @@ Model-serving API (step 2 of deployment).
   GET  /            web UI: predict form + feedback + monitoring dashboard
   GET  /sample      a random training row (to prefill the UI form)
   GET  /monitoring  drift + live-performance report (same as monitoring/monitor.py)
+  GET  /alerts      open alerts + firing/resolved history (see app/alerting.py)
+  POST /simulate    demo only (DEMO_MODE=1): send normal or drifted traffic, then check alerts
 
 Every prediction is logged (inputs + output + id) to SQLite. The monitoring
 job (monitoring/monitor.py) reads that log to detect data drift and, once
@@ -31,6 +33,7 @@ from fastapi.responses import FileResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
+from app.alerting import Alerter
 
 # --- Prometheus metrics ------------------------------------------------------
 REQUESTS = Counter("predict_requests_total", "Prediction requests", ["status"])
@@ -66,11 +69,31 @@ async def lifespan(_: FastAPI):
     state["reference"] = pd.read_csv(artifact_dir / "reference.csv")
     MODEL_INFO.labels(state["meta"]["model_name"], state["meta"]["model_version"]).set(1)
     init_db(state["db"])
+    alerter = state["alerter"] = Alerter(
+        artifact_dir, state["db"], webhook=os.getenv("ALERT_WEBHOOK_URL"),
+        window_rows=int(os.getenv("ALERT_WINDOW_ROWS", "300")),
+        interval=float(os.getenv("ALERT_INTERVAL_SECONDS", "60")))
+    alerter.start()
     yield
+    alerter.stop()
     state.clear()
 
 
 app = FastAPI(title="Classifier API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def track_predict_requests(request, call_next):
+    """Feed the service alerts: every /predict call counts, including rejected ones."""
+    if request.url.path != "/predict":
+        return await call_next(request)
+    start, ok = time.perf_counter(), False
+    try:
+        response = await call_next(request)
+        ok = response.status_code < 400
+        return response
+    finally:
+        state["alerter"].requests.append((ok, time.perf_counter() - start))
 
 
 class PredictRequest(BaseModel):
@@ -162,3 +185,28 @@ def sample():
 def monitoring(days: int = Query(7, ge=1, le=365)):
     from monitoring.monitor import run
     return run(state["artifact_dir"], state["db"], days)
+
+
+@app.get("/alerts")
+def alerts():
+    return state["alerter"].status() | {"demo_mode": os.getenv("DEMO_MODE") == "1"}
+
+
+class Simulation(BaseModel):
+    drift: float = Field(1.0, gt=0, le=10, description="Multiplier for numeric features; 1.0 = normal traffic")
+
+
+@app.post("/simulate")
+def simulate(sim: Simulation):
+    """Fill the alert window with labelled traffic built from the reference data."""
+    if os.getenv("DEMO_MODE") != "1":
+        raise HTTPException(404, "Only available with DEMO_MODE=1")
+    meta = state["meta"]
+    rows = state["reference"].sample(state["alerter"].window_rows, replace=True)
+    X = rows[list(meta["features"])].copy()
+    numeric = [c for c, kind in meta["features"].items() if kind == "numeric"]
+    X[numeric] = X[numeric] * sim.drift
+    results = predict(PredictRequest(records=json.loads(X.to_json(orient="records"))))["results"]
+    for r, target in zip(results, rows["__target__"]):
+        feedback(Feedback(prediction_id=r["prediction_id"], actual=meta["classes"][int(target)]))
+    return state["alerter"].check()

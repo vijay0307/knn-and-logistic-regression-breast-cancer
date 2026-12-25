@@ -75,7 +75,7 @@ def build_pipeline(X, model):
     return Pipeline([("preprocess", pre), ("model", model)])
 
 
-def evaluate(pipe, X, y):
+def evaluate(pipe, X, y, classes):
     pred = pipe.predict(X)
     avg = "binary" if y.nunique() == 2 else "weighted"
     out = {
@@ -85,6 +85,9 @@ def evaluate(pipe, X, y):
         "f1": f1_score(y, pred, average=avg, zero_division=0),
     }
     if y.nunique() == 2:
+        # precision/recall/f1 above score classes[1]; also track recall on the other class
+        # (for the breast-cancer data that is "malignant", the costly one to miss).
+        out[f"recall_{classes[0]}"] = recall_score(y, pred, pos_label=0, zero_division=0)
         out["roc_auc"] = roc_auc_score(y, pipe.predict_proba(X)[:, 1])
     return {k: round(float(v), 4) for k, v in out.items()}
 
@@ -106,7 +109,7 @@ def main():
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     cv_f1 = cross_val_score(pipe, X_train, y_train, cv=cv, scoring="f1_weighted")
     pipe.fit(X_train, y_train)
-    test_metrics = evaluate(pipe, X_test, y_test)
+    test_metrics = evaluate(pipe, X_test, y_test, classes)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
