@@ -10,6 +10,7 @@ services:
     environment:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}   # e.g. a Slack incoming webhook
       DEMO_MODE: ${DEMO_MODE:-0}                  # 1 enables /simulate
+    user: root   # ./data is created by Docker as root, so the image's non-root user could not write to it
     volumes: ["./data:/srv/data"]          # prediction log survives restarts
   prometheus:
     image: prom/prometheus:latest
