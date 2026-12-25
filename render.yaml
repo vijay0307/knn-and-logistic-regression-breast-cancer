@@ -1,0 +1,12 @@
+# Render Blueprint: hosts the API, web UI and alert loop as one Docker web service.
+# To receive alerts, add ALERT_WEBHOOK_URL in the service's Environment settings (never commit it).
+services:
+  - type: web
+    name: classifier-monitoring-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass   # redeploy only when CI is green
+    envVars:
+      - key: DEMO_MODE              # public demo buttons; set to "0" for real use
+        value: "1"

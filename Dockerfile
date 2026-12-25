@@ -14,5 +14,6 @@ USER app
 ENV ARTIFACT_DIR=/srv/artifacts PREDICTION_DB=/srv/data/predictions.db
 EXPOSE 8000
 # One worker: Prometheus counters and the alert loop live in process memory. Scale with replicas.
-HEALTHCHECK CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK CMD python -c "import os,urllib.request;urllib.request.urlopen('http://localhost:'+os.getenv('PORT','8000')+'/health')"
+# Hosts such as Render and Cloud Run choose the port through $PORT.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

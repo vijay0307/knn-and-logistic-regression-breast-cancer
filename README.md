@@ -71,6 +71,9 @@ curl -X POST localhost:8000/feedback -H 'content-type: application/json' \
 
 **Where to host it.** The Docker image runs anywhere containers do: AWS ECS/App Runner, GCP Cloud Run, Azure Container Apps, Kubernetes, Render or Fly.io. For Cloud Run, for example:
 `gcloud run deploy classifier --source . --port 8000`.
+
+**Render:** `render.yaml` describes the service. In the Render dashboard choose New > Blueprint, pick this repo and branch, and apply. It turns on `DEMO_MODE` and has no login, so anyone with the URL can use it. Don't rely on the prediction log surviving a restart or redeploy: no disk is attached.
+
 In production, swap SQLite for a managed database (Postgres or BigQuery) so that several replicas can share one prediction log. Run one worker per container, because metrics and the alert loop live in process memory.
 
 ## 3. Monitor performance
