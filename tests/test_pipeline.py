@@ -131,13 +131,14 @@ def test_text_labels_and_categories(tmp_path):
     rng = np.random.default_rng(0)
     n = 600
     df = pd.DataFrame({"age": rng.integers(18, 80, n), "balance": rng.normal(1400, 900, n).round(),
-                       "job": rng.choice(["admin.", "services", "student"], n)})
+                       "job": rng.choice(["admin.", "services", "student"], n), "duration": rng.integers(5, 900, n)})
     df["y"] = np.where(df["balance"] + rng.normal(0, 200, n) > 2200, "yes", "no")
     df.to_csv(tmp_path / "bank.csv", sep=";", index=False)
     art, db = tmp_path / "art", tmp_path / "p.db"
     subprocess.run([sys.executable, str(ROOT / "train.py"), "--csv", str(tmp_path / "bank.csv"), "--sep", ";",
-                    "--target", "y", "--out", str(art)], check=True, capture_output=True)
+                    "--target", "y", "--drop", "duration", "--out", str(art)], check=True, capture_output=True)
     meta = json.loads((art / "metadata.json").read_text())
+    assert "duration" not in meta["features"]
     assert meta["classes"] == ["no", "yes"] and "recall_no" in meta["test_metrics"]
     from app.main import app
     import os

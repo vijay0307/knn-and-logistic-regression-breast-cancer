@@ -16,6 +16,7 @@ monitoring job need:
 Usage:
   python train.py                                     # breast-cancer demo
   python train.py --csv bank.csv --sep ";" --target y # your own CSV
+  python train.py --csv bank.csv --sep ";" --target y --drop duration
   python train.py --model knn
 """
 import argparse
@@ -97,11 +98,14 @@ def main():
     ap.add_argument("--csv")
     ap.add_argument("--sep", default=",")
     ap.add_argument("--target", default="y")
+    ap.add_argument("--drop", nargs="*", default=[],
+                    help="columns to leave out, e.g. ones not known at prediction time (bank.csv: duration)")
     ap.add_argument("--model", choices=MODELS, default="logreg")
     ap.add_argument("--out", default="artifacts")
     args = ap.parse_args()
 
     X, y, classes = load_data(args.csv, args.sep, args.target)
+    X = X.drop(columns=args.drop)
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=RANDOM_STATE, stratify=y)
 
