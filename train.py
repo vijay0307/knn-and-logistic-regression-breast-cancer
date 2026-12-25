@@ -57,7 +57,7 @@ def load_data(csv, sep, target):
         X = pd.DataFrame(data.data, columns=data.feature_names)
         y = pd.Series(data.target, name="target")
         classes = data.target_names.tolist()  # ['malignant', 'benign']
-    if y.dtype == object:
+    if not pd.api.types.is_numeric_dtype(y):  # text labels such as yes/no (pandas 3 no longer uses dtype object)
         le = LabelEncoder().fit(y)
         y = pd.Series(le.transform(y), name="target")
         classes = le.classes_.tolist()

@@ -122,3 +122,28 @@ def app_check():
 
 def test_simulate_is_off_by_default(client):
     assert client.post("/simulate", json={}).status_code == 404
+
+
+def test_text_labels_and_categories(tmp_path):
+    """A bank.csv-like file: yes/no target, text columns, ';' separator."""
+    import numpy as np
+    from monitoring.monitor import run
+    rng = np.random.default_rng(0)
+    n = 600
+    df = pd.DataFrame({"age": rng.integers(18, 80, n), "balance": rng.normal(1400, 900, n).round(),
+                       "job": rng.choice(["admin.", "services", "student"], n)})
+    df["y"] = np.where(df["balance"] + rng.normal(0, 200, n) > 2200, "yes", "no")
+    df.to_csv(tmp_path / "bank.csv", sep=";", index=False)
+    art, db = tmp_path / "art", tmp_path / "p.db"
+    subprocess.run([sys.executable, str(ROOT / "train.py"), "--csv", str(tmp_path / "bank.csv"), "--sep", ";",
+                    "--target", "y", "--out", str(art)], check=True, capture_output=True)
+    meta = json.loads((art / "metadata.json").read_text())
+    assert meta["classes"] == ["no", "yes"] and "recall_no" in meta["test_metrics"]
+    from app.main import app
+    import os
+    from unittest.mock import patch
+    with patch.dict(os.environ, {"ARTIFACT_DIR": str(art), "PREDICTION_DB": str(db), "DEMO_MODE": "1"}):
+        with TestClient(app) as c:
+            assert c.post("/simulate", json={"drift": 1.0}).json()["open"] == []
+            assert c.post("/simulate", json={"drift": 2.0}).json()["open"]
+    assert run(art, db, days=1)["performance"]["live"]["recall_no"] is not None
