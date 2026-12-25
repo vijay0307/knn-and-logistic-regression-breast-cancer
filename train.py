@@ -93,6 +93,16 @@ def evaluate(pipe, X, y, classes):
     return {k: round(float(v), 4) for k, v in out.items()}
 
 
+def metric_counts(y, pred, classes, pos, neg):
+    """How many rows each metric is based on, so monitoring can tell a real drop from chance."""
+    y, pred = np.asarray(y), np.asarray(pred)
+    counts = dict.fromkeys(("accuracy", "precision", "recall", "f1"), len(y))
+    if len(classes) == 2:
+        counts |= {"precision": int((pred == pos).sum()), "recall": int((y == pos).sum()),
+                   "f1": int(((pred == pos) | (y == pos)).sum()), f"recall_{classes[0]}": int((y == neg).sum())}
+    return counts
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv")
@@ -115,6 +125,8 @@ def main():
     pipe.fit(X_train, y_train)
     test_metrics = evaluate(pipe, X_test, y_test, classes)
 
+    test_pred = pipe.predict(X_test)
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     version = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
@@ -130,6 +142,10 @@ def main():
         "cv_f1_mean": round(float(cv_f1.mean()), 4),
         "cv_f1_std": round(float(cv_f1.std()), 4),
         "test_metrics": test_metrics,
+        "test_counts": metric_counts(y_test, test_pred, classes, pos=1, neg=0),
+        # What the model normally predicts. Not the same as the label mix: a balanced model
+        # predicts a rare class more often than it occurs.
+        "predicted_mix": {c: round(float((test_pred == i).mean()), 4) for i, c in enumerate(classes)},
         "n_train": len(X_train),
     }
     (out / "metadata.json").write_text(json.dumps(meta, indent=2))

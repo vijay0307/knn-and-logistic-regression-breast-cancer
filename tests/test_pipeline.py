@@ -148,3 +148,24 @@ def test_text_labels_and_categories(tmp_path):
             assert c.post("/simulate", json={"drift": 1.0}).json()["open"] == []
             assert c.post("/simulate", json={"drift": 2.0}).json()["open"]
     assert run(art, db, days=1)["performance"]["live"]["recall_no"] is not None
+
+
+def test_no_false_alarms_on_imbalanced_data(tmp_path, monkeypatch):
+    """The shipped bank model: 12% 'yes', and a balanced model that predicts 'yes' more often than that."""
+    from app.main import app
+    art = tmp_path / "art"
+    subprocess.run([sys.executable, str(ROOT / "train.py"), "--csv", str(ROOT / "datasets/bank.csv"), "--sep", ";",
+                    "--drop", "duration", "--out", str(art)], check=True, capture_output=True)
+    monkeypatch.setenv("ARTIFACT_DIR", str(art))
+    monkeypatch.setenv("PREDICTION_DB", str(tmp_path / "p.db"))
+    monkeypatch.setenv("DEMO_MODE", "1")
+    with TestClient(app) as c:
+        noisy = sum(bool(c.post("/simulate", json={"drift": 1.0}).json()["open"]) for _ in range(10))
+        assert noisy <= 1
+        assert c.post("/simulate", json={"drift": 1.5}).json()["open"]
+
+
+def test_performance_drop_must_exceed_chance():
+    from monitoring.monitor import chance_margin
+    assert chance_margin(0.63, 35, 104) > 0.2      # few rare-class rows: a wide margin
+    assert chance_margin(0.95, 5000, 5000) < 0.05  # plenty of data: the 0.05 limit decides

@@ -171,7 +171,7 @@
     </div>
 
     <div class="card" id="mixCard">
-      <h2>Prediction mix: training vs. live</h2>
+      <h2>Prediction mix: offline test vs. live</h2>
       <div class="scroll"><table id="mixTable"></table></div>
     </div>
 
@@ -354,7 +354,7 @@ function renderMonitoring(r) {
 
   const mix = Object.entries(r.prediction_drift || {});
   $("mixCard").hidden = !mix.length;
-  $("mixTable").innerHTML = "<tr><th>Class</th><th class=num>Training</th><th class=num>Live</th><th></th></tr>"
+  $("mixTable").innerHTML = "<tr><th>Class</th><th class=num>Offline test</th><th class=num>Live</th><th></th></tr>"
     + mix.map(([c, m]) => `<tr><td style="text-transform:capitalize">${esc(c)}</td><td class=num>${pct(m.train_share)}</td>`
       + `<td class=num>${pct(m.live_share)}</td><td class=barcell><div class="track"><div class="fill" style="width:${m.live_share * 100}%"></div></div></td></tr>`).join("");
 

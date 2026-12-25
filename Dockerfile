@@ -3,11 +3,13 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY train.py ./
+COPY datasets ./datasets
 COPY app ./app
 COPY monitoring ./monitoring
 # Train at build time so the image is self-contained and versioned with its model.
 # (Alternative: COPY a model from a registry/S3 instead of retraining.)
-RUN python train.py --out artifacts
+# `duration` (call length) is left out because it is only known after the call.
+RUN python train.py --csv datasets/bank.csv --sep ";" --target y --drop duration --out artifacts
 # Run as a non-root user (uid 1000 is also what Hugging Face Spaces uses).
 RUN useradd -m -u 1000 app && mkdir -p data && chown app data
 USER app

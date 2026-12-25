@@ -2,7 +2,7 @@
 # To receive alerts, add ALERT_WEBHOOK_URL in the service's Environment settings (never commit it).
 services:
   - type: web
-    name: classifier-monitoring-demo
+    name: bank-deposit-classifier
     runtime: docker
     plan: free
     healthCheckPath: /health

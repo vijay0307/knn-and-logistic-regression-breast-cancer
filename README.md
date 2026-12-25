@@ -25,6 +25,14 @@ This writes `artifacts/model.joblib` (preprocessing and model as one pipeline, s
 
 > If you'd rather ship the notebook's own winner, copy its `best_model_pipeline.joblib` to `artifacts/model.joblib`. You still need to run `train.py` once on the same data to produce `metadata.json` and `reference.csv`. Pin the same scikit-learn version as the notebook, because a joblib file only loads reliably with the version that created it.
 
+**What the Docker image ships:** the bank model, predicting whether a customer will accept a term deposit (`datasets/bank.csv`). `duration`, the length of the sales call, is left out because it is only known after the call:
+
+```bash
+python train.py --csv datasets/bank.csv --sep ";" --target y --drop duration
+```
+
+Test results: it finds 63% of the customers who say yes, and 22% of those it flags really do (12% of all customers say yes). Always answering "no" would score 88% accuracy and find nobody, so judge this model on recall and precision.
+
 ## 2. Deploy
 
 **Locally**
@@ -44,7 +52,7 @@ docker compose up --build
 - **Predict tab:** a form with every model input, a *Fill random example* button, the predicted class with probabilities, and buttons to report the real outcome (this calls `/feedback`).
 - **Monitoring tab:** live accuracy vs. offline test, alerts, the predicted-class mix, and per-feature drift (PSI). It uses the same checks as `monitor.py`, over the last 1, 7 or 30 days.
 
-**Call it**
+**Call it** (breast cancer model shown; for the bank model use its own fields, listed by `GET /sample`)
 
 ```bash
 curl -X POST localhost:8000/predict -H 'content-type: application/json' \
@@ -94,8 +102,8 @@ python monitoring/monitor.py --days 7     # exits 1 if any alert fires, so it ca
 | Check | Needs labels? | Alert when |
 |---|---|---|
 | **Feature drift**: PSI per feature (plus a KS test for numeric features) against `reference.csv` | No (early warning) | PSI > 0.25 |
-| **Prediction drift**: share of each predicted class vs. the training label mix | No | Shift > 15 points |
-| **Live performance**: accuracy, precision, recall and F1 on rows that received `/feedback` | Yes (definitive, but delayed) | Drop > 0.05 vs. offline test metrics |
+| **Prediction drift**: share of each predicted class vs. what the model predicted on the test set | No | Shift > 15 points |
+| **Live performance**: accuracy, precision, recall and F1 on rows that received `/feedback` | Yes (definitive, but delayed) | Drop > 0.05 vs. offline test metrics, and larger than chance explains |
 
 Run it daily with cron, a Kubernetes CronJob, Airflow or `.github/workflows/monitor.yml`. The full report is written to `reports/monitoring.json`.
 
@@ -116,7 +124,7 @@ ALERT_WEBHOOK_URL=<your Slack incoming webhook> DEMO_MODE=1 docker compose up --
 
 This loop can't report that the API itself is down. The `ApiDown` rule in `alerts.yml` detects that, but Prometheus needs an Alertmanager to send it anywhere, and this repo doesn't configure one.
 
-**Try it end to end**
+**Try it end to end** (breast cancer model from plain `python train.py`; for the Docker app, use the demo buttons)
 
 ```bash
 uvicorn app.main:app --port 8000 &

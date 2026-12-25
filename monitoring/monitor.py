@@ -11,7 +11,7 @@ We check three things:
    plus a KS test for numeric features. Drift needs no labels, so it is the
    EARLY warning.
 2. PREDICTION DRIFT -- has the share of each predicted class moved away from
-   the training class balance? (e.g. suddenly 3x more "malignant")
+   what the model predicted on the test set? (e.g. suddenly 3x more "malignant")
 3. LIVE PERFORMANCE -- once ground truth comes back via /feedback, compute
    accuracy / precision / recall / F1 and compare to the offline test metrics
    stored in metadata.json. This is the definitive signal, but labels arrive
@@ -35,8 +35,12 @@ import pandas as pd
 from scipy.stats import ks_2samp
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from train import metric_counts  # noqa: E402
+
 PSI_ALERT = 0.25
-PERF_DROP_ALERT = 0.05      # absolute drop vs offline test metric
+PERF_DROP_ALERT = 0.05      # absolute drop vs offline test metric...
+PERF_SIGMAS = 3             # ...that is also larger than chance explains (matters for rare classes)
 MIN_ROWS_FOR_DRIFT = 50
 MIN_LABELS_FOR_PERF = 30
 
@@ -59,6 +63,12 @@ def psi_categorical(ref, cur):
     r = ref.astype(str).value_counts(normalize=True).reindex(list(cats), fill_value=0).clip(lower=1e-6)
     c = cur.astype(str).value_counts(normalize=True).reindex(list(cats), fill_value=0).clip(lower=1e-6)
     return float(np.sum((c - r) * np.log(c / r)))
+
+
+def chance_margin(p, n_live, n_test):
+    """Largest drop that sampling noise alone plausibly explains for a rate `p`."""
+    p = min(max(p, 0.01), 0.99)
+    return PERF_SIGMAS * float(np.sqrt(p * (1 - p) * (1 / max(n_live, 1) + 1 / max(n_test, 1))))
 
 
 def load_live(db, since, last_n=None):
@@ -110,9 +120,9 @@ def run(artifact_dir, db, days, last_n=None, min_rows=MIN_ROWS_FOR_DRIFT):
     drifted = sum(v["psi"] > PSI_ALERT for v in report["feature_drift"].values())
     report["drifted_feature_share"] = round(drifted / max(len(report["feature_drift"]), 1), 3)
 
-    # 2. Prediction drift (live predicted-class mix vs training label mix)
+    # 2. Prediction drift (live predicted-class mix vs the mix on the offline test set)
     classes = meta["classes"]
-    ref_mix = ref["__target__"].map(lambda i: classes[int(i)]).value_counts(normalize=True)
+    ref_mix = meta["predicted_mix"]
     live_mix = log["prediction"].value_counts(normalize=True)
     for c in classes:
         r, l = float(ref_mix.get(c, 0)), float(live_mix.get(c, 0))
@@ -136,9 +146,12 @@ def run(artifact_dir, db, days, last_n=None, min_rows=MIN_ROWS_FOR_DRIFT):
             live[f"recall_{classes[0]}"] = recall_score(y, p, pos_label=classes[0], zero_division=0)
         live = {k: round(float(v), 4) for k, v in live.items()}
         report["performance"] = {"n_labelled": len(labelled), "live": live, "offline_test": meta["test_metrics"]}
+        n_live = metric_counts(y, p, classes, pos=classes[-1], neg=classes[0])
         for k, v in live.items():
             base = meta["test_metrics"].get(k)
-            if base is not None and base - v > PERF_DROP_ALERT:
+            if base is None:
+                continue
+            if base - v > max(PERF_DROP_ALERT, chance_margin(base, n_live[k], meta["test_counts"][k])):
                 alert("performance", k, "critical", f"Performance drop: {k} {base:.3f} -> {v:.3f}")
     else:
         report["performance"] = {"n_labelled": len(labelled),
