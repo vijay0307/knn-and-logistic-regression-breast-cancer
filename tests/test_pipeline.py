@@ -160,6 +160,14 @@ def test_no_false_alarms_on_imbalanced_data(tmp_path, monkeypatch):
     monkeypatch.setenv("PREDICTION_DB", str(tmp_path / "p.db"))
     monkeypatch.setenv("DEMO_MODE", "1")
     with TestClient(app) as c:
+        # The friendly form is served, and offers exactly the categories the model was trained on
+        page = c.get("/").text
+        assert "savings offer" in page and "Classifier Console" in c.get("/console").text
+        fields = json.loads(page.split('id="fields">')[1].split("</script>")[0])
+        data = pd.read_csv(ROOT / "datasets/bank.csv", sep=";")
+        for f in fields:
+            if "options" in f and f["name"] != "before":
+                assert {v for v, _ in f["options"]} == set(data[f["name"]]), f["name"]
         noisy = sum(bool(c.post("/simulate", json={"drift": 1.0}).json()["open"]) for _ in range(10))
         assert noisy <= 1
         assert c.post("/simulate", json={"drift": 1.5}).json()["open"]

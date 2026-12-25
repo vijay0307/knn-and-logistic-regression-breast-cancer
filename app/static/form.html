@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who should we call? Savings offer checker</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><circle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%23116149%22/></svg>">
+<style>
+  :root { --bg: #f3f6f4; --surface: #fff; --text: #17211d; --muted: #55635d; --border: #c9d3ce; --accent: #116149;
+          --accent-text: #fff; --soft: #e3efe9; --bad: #b3261e; --track: #dfe6e2; color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #101614; --surface: #18201d; --text: #e8eeeb; --muted: #a2b0aa; --border: #3a4843; --accent: #6fcfad;
+            --accent-text: #0c1a15; --soft: #1d352c; --bad: #ff9b92; --track: #2b3632; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 56px; }
+  h1 { font-size: clamp(28px, 6vw, 38px); line-height: 1.15; margin: 0 0 10px; text-wrap: balance; }
+  h2 { font-size: 21px; margin: 0 0 16px; }
+  .lead { color: var(--muted); margin: 0 0 16px; }
+  .note { background: var(--soft); padding: 10px 14px; border-radius: 8px; font-size: 15px; margin: 0 0 24px; }
+  .group { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 0 0 16px; min-width: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 20px 24px; align-items: start; }
+  .q { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .q > label, .q > legend { display: block; font-weight: 600; margin: 0 0 6px; padding: 0; }
+  .help { display: block; color: var(--muted); font-size: 14px; margin-top: 5px; }
+  input:not([type=radio]), select { width: 100%; min-height: 46px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+          background: var(--surface); color: var(--text); font: inherit; }
+  .choice { display: flex; gap: 8px; }
+  .choice label { flex: 1; position: relative; }
+  .choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .choice span { display: block; text-align: center; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+  .choice input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  :is(input, select, button, a):focus-visible, .choice input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #past { margin-top: 20px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
+  button { min-height: 50px; padding: 10px 22px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+           color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--accent-text); flex: 1 1 220px; }
+  button:disabled { opacity: .6; cursor: default; }
+  #error { color: var(--bad); font-weight: 600; margin: 16px 0 0; }
+  #result { margin-top: 24px; background: var(--surface); border: 2px solid var(--accent); border-radius: 12px; padding: 24px; }
+  #result:focus { outline: none; }
+  #result h2 { font-size: 27px; line-height: 1.2; margin: 0 0 8px; }
+  .odds { margin: 20px 0 8px; }
+  .odd { margin-top: 12px; font-size: 15px; }
+  .odd div { height: 12px; background: var(--track); border-radius: 6px; overflow: hidden; margin-top: 4px; }
+  .odd i { display: block; height: 100%; background: var(--accent); }
+  .odd.avg i { background: var(--muted); }
+  .feedback { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 16px; }
+  .feedback p { margin: 0 0 10px; }
+  .feedback button { min-height: 44px; margin-right: 8px; }
+  footer { margin-top: 32px; color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Will this customer say yes to a savings offer?</h1>
+  <p class="lead">Answer a few questions to see whether a customer is likely to open a fixed-term savings account if you call them.</p>
+  <p class="note">This is a practice demo. Answers are saved, so please don't enter a real customer's details.</p>
+
+  <form id="form">
+    <div class="group"><h2>About the customer</h2><div class="grid" data-group="customer"></div></div>
+    <div class="group"><h2>Their money</h2><div class="grid" data-group="money"></div></div>
+    <div class="group"><h2>Your call</h2><div class="grid" data-group="call"></div>
+      <div class="grid" id="past" data-group="past" hidden></div></div>
+    <div class="actions">
+      <button class="main" id="submit">Check this customer</button>
+      <button type="button" id="example">Fill in an example</button>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </form>
+
+  <section id="result" tabindex="-1" aria-live="polite" hidden>
+    <h2 id="headline"></h2>
+    <p id="explain" style="margin:0"></p>
+    <div class="odds" id="odds"></div>
+    <div class="feedback">
+      <p id="fbText">Already know what they decided? Telling us helps check the predictions.</p>
+      <div id="fbButtons"><button type="button" data-actual="yes">They said yes</button><button type="button" data-actual="no">They said no</button></div>
+    </div>
+    <p style="margin:20px 0 0"><button type="button" id="again">Check another customer</button></p>
+  </section>
+
+  <footer>Trained on a public dataset from a Portuguese bank, so don't use it for real decisions. <a href="/console">Model monitoring</a></footer>
+</main>
+
+<!-- Option values must match the training data exactly; tests/test_pipeline.py checks that. -->
+<script type="application/json" id="fields">
+[
+ {"name":"age","group":"customer","label":"How old are they?","type":"number","min":18,"max":100},
+ {"name":"job","group":"customer","label":"What work do they do?","options":[["admin.","Office or admin"],["blue-collar","Manual or factory work"],["entrepreneur","Business owner"],["housemaid","Domestic work"],["management","Management"],["retired","Retired"],["self-employed","Self-employed"],["services","Services (shops, hotels, care)"],["student","Student"],["technician","Technician"],["unemployed","Not working"],["unknown","Not sure"]]},
+ {"name":"marital","group":"customer","label":"Are they married?","options":[["married","Married"],["single","Single"],["divorced","Divorced or widowed"]]},
+ {"name":"education","group":"customer","label":"Highest education","options":[["primary","Primary school"],["secondary","Secondary school"],["tertiary","College or university"],["unknown","Not sure"]]},
+ {"name":"balance","group":"money","label":"Average account balance (€)","type":"number","min":-100000,"max":1000000,"help":"Over the past year. Use a minus sign if overdrawn."},
+ {"name":"housing","group":"money","label":"Do they have a home loan?","options":[["yes","Yes"],["no","No"]]},
+ {"name":"loan","group":"money","label":"Do they have a personal loan?","options":[["yes","Yes"],["no","No"]]},
+ {"name":"default","group":"money","label":"Have they failed to repay credit?","options":[["yes","Yes"],["no","No"]]},
+ {"name":"date","group":"call","label":"When will you call?","type":"date"},
+ {"name":"contact","group":"call","label":"Which phone will you call?","options":[["cellular","Mobile"],["telephone","Landline"],["unknown","Not sure"]]},
+ {"name":"campaign","group":"call","label":"How many calls for this offer?","type":"number","min":1,"max":60,"help":"Count this call too. First call = 1."},
+ {"name":"before","group":"call","label":"Contacted about an earlier offer?","options":[["yes","Yes"],["no","No"]]},
+ {"name":"pdays","group":"past","label":"How many days ago?","type":"number","min":1,"max":2000},
+ {"name":"previous","group":"past","label":"How many times back then?","type":"number","min":1,"max":300},
+ {"name":"poutcome","group":"past","label":"What did they decide last time?","options":[["success","They said yes"],["failure","They said no"],["other","Something else"],["unknown","Not sure"]]}
+]
+</script>
+<script>
+const $ = (id) => document.getElementById(id);
+const FIELDS = JSON.parse($("fields").textContent);
+const MONTHS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+const form = $("form");
+let meta = null, predictionId = null;
+
+for (const f of FIELDS) {
+  const id = "q-" + f.name, help = f.help ? `<span class="help" id="${id}-h">${f.help}</span>` : "";
+  const yesNo = f.options && f.options.length === 2;
+  let html;
+  if (yesNo) html = `<fieldset class="q"><legend>${f.label}</legend><div class="choice">`
+    + f.options.map(([v, t]) => `<label><input type="radio" name="${f.name}" value="${v}" required><span>${t}</span></label>`).join("") + "</div></fieldset>";
+  else if (f.options) html = `<div class="q"><label for="${id}">${f.label}</label><select id="${id}" name="${f.name}" required><option value="">Choose one</option>`
+    + f.options.map(([v, t]) => `<option value="${v}">${t}</option>`).join("") + "</select></div>";
+  else html = `<div class="q"><label for="${id}">${f.label}</label><input id="${id}" name="${f.name}" type="${f.type}" required`
+    + (f.type === "number" ? ` step="1" inputmode="${f.min < 0 ? "text" : "numeric"}" min="${f.min}" max="${f.max}"` : "")
+    + (f.help ? ` aria-describedby="${id}-h"` : "") + `>${help}</div>`;
+  document.querySelector(`[data-group="${f.group}"]`).insertAdjacentHTML("beforeend", html);
+}
+
+const get = (name) => form.elements[name].value;
+const set = (name, v) => { form.elements[name].value = v; };
+const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function togglePast() {
+  const show = get("before") === "yes";
+  $("past").hidden = !show;
+  $("past").querySelectorAll("input, select").forEach((el) => { el.disabled = !show; });  // disabled = not required
+}
+function reset() { form.reset(); set("date", isoDate(new Date())); set("campaign", 1); togglePast(); $("result").hidden = true; $("error").hidden = true; }
+
+async function api(path, body) {
+  const r = await fetch(path, body && {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function fail() { $("error").textContent = "Something went wrong. The app may be waking up, so please try again in a minute."; $("error").hidden = false; }
+
+function record() {
+  const [, month, day] = get("date").split("-").map(Number), before = get("before") === "yes", num = (n) => Number(get(n));
+  return {age: num("age"), job: get("job"), marital: get("marital"), education: get("education"), default: get("default"),
+          balance: num("balance"), housing: get("housing"), loan: get("loan"), contact: get("contact"), day, month: MONTHS[month - 1],
+          campaign: num("campaign"), pdays: before ? num("pdays") : -1, previous: before ? num("previous") : 0,
+          poutcome: before ? get("poutcome") : "unknown"};
+}
+
+// The model's own probability is inflated on purpose (balanced classes), so show what really
+// happened to test customers who got the same answer.
+function odds(yes) {
+  const m = meta.test_metrics, n = meta.test_counts, missed = n.recall * (1 - m.recall);
+  return {group: yes ? m.precision : missed / (n.accuracy - n.precision), average: n.recall / n.accuracy};
+}
+
+function show(res) {
+  const yes = res.prediction === "yes", o = odds(yes), of100 = (p) => Math.round(p * 100);
+  predictionId = res.prediction_id;
+  $("headline").textContent = yes ? "Worth calling" : "Probably not worth calling first";
+  $("explain").textContent = yes ? "This customer looks more interested than most. Many will still say no, but they're a good place to start."
+    : "This customer looks less interested than most. Call the more promising customers before this one.";
+  const row = (cls, label, p) => `<div class="odd ${cls}">${label}: <b>about ${of100(p)} in 100 said yes</b><div><i style="width:${of100(p)}%"></i></div></div>`;
+  $("odds").innerHTML = row("", "Customers like this", o.group) + row("avg", "All customers", o.average);
+  $("fbText").textContent = "Already know what they decided? Telling us helps check the predictions.";
+  $("fbButtons").hidden = false;
+  $("result").hidden = false;
+  $("result").focus({preventScroll: true});
+  $("result").scrollIntoView({block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
+}
+
+form.addEventListener("change", (e) => { if (e.target.name === "before") togglePast(); });
+form.addEventListener("input", () => { $("result").hidden = true; });   // an old answer must not sit beside new inputs
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("error").hidden = true; $("submit").disabled = true; $("submit").textContent = "Checking…";
+  try {
+    meta ??= await api("/model-info");
+    show((await api("/predict", {records: [record()]})).results[0]);
+  } catch { fail(); }
+  finally { $("submit").disabled = false; $("submit").textContent = "Check this customer"; }
+});
+$("example").addEventListener("click", async () => {
+  try {
+    const f = (await api("/sample")).features;
+    reset();
+    for (const k of ["age","job","marital","education","default","balance","housing","loan","contact","campaign"]) set(k, f[k]);
+    // A leap year, so 29 February exists; only day and month are used.
+    set("date", `2028-${String(MONTHS.indexOf(f.month) + 1).padStart(2, "0")}-${String(f.day).padStart(2, "0")}`);
+    set("before", f.pdays > 0 ? "yes" : "no"); togglePast();
+    if (f.pdays > 0) for (const k of ["pdays","previous","poutcome"]) set(k, f[k]);
+  } catch { fail(); }
+});
+$("fbButtons").addEventListener("click", async (e) => {
+  if (!e.target.dataset.actual) return;
+  try { await api("/feedback", {prediction_id: predictionId, actual: e.target.dataset.actual}); $("fbButtons").hidden = true; $("fbText").textContent = "Thank you, that's been recorded."; }
+  catch { $("fbText").textContent = "That couldn't be saved. Please try again."; }
+});
+$("again").addEventListener("click", () => { reset(); scrollTo({top: 0}); form.elements.age.focus({preventScroll: true}); });
+reset();
+</script>
+</body>
+</html>

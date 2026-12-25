@@ -6,7 +6,8 @@ Model-serving API (step 2 of deployment).
   POST /predict     {"records": [{feature: value, ...}, ...]} -> predictions
   POST /feedback    {"prediction_id": ..., "actual": ...} -> ground truth arrives later
   GET  /metrics     Prometheus metrics (latency, traffic, errors, class mix)
-  GET  /            web UI: predict form + feedback + monitoring dashboard
+  GET  /            plain-language form for the bank model (other models: same as /console)
+  GET  /console     technical UI: all raw inputs + feedback + monitoring dashboard
   GET  /sample      a random training row (to prefill the UI form)
   GET  /monitoring  drift + live-performance report (same as monitoring/monitor.py)
   GET  /alerts      open alerts + firing/resolved history (see app/alerting.py)
@@ -47,6 +48,9 @@ FEEDBACK = Counter("feedback_total", "Ground-truth labels received", ["correct"]
 MODEL_INFO = Gauge("model_info", "Loaded model (value always 1)", ["name", "version"])
 
 STATIC_DIR = Path(__file__).parent / "static"
+# form.html is written for exactly these inputs
+BANK_FEATURES = {"age", "job", "marital", "education", "default", "balance", "housing", "loan", "contact", "day",
+                 "month", "campaign", "pdays", "previous", "poutcome"}
 state: dict[str, Any] = {}
 
 
@@ -170,6 +174,12 @@ def metrics():
 
 @app.get("/", include_in_schema=False)
 def ui():
+    is_bank = BANK_FEATURES == set(state["meta"]["features"])
+    return FileResponse(STATIC_DIR / ("form.html" if is_bank else "index.html"))
+
+
+@app.get("/console", include_in_schema=False)
+def console():
     return FileResponse(STATIC_DIR / "index.html")
 
 
