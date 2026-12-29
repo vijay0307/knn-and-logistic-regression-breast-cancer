@@ -1,0 +1,63 @@
+name: jugnucraft-form-monitor
+on:
+  schedule:
+    - cron: "23 * * * *" # hourly test
+    - cron: "37 3 * * *" # daily summary, 9:07 am IST
+  workflow_dispatch:
+    inputs:
+      job:
+        type: choice
+        options: [submit, summary]
+permissions:
+  contents: read
+jobs:
+  submit:
+    if: github.event.schedule == '23 * * * *' || inputs.job == 'submit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: {run: {working-directory: form-monitor}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node submit.js
+        env:
+          TEST_EMAIL: ${{ secrets.FORM_TEST_EMAIL }}
+          TEST_PHONE: ${{ secrets.FORM_TEST_PHONE }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: form-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: form-monitor/result.json
+          retention-days: 7
+  summary:
+    if: github.event.schedule == '37 3 * * *' || inputs.job == 'summary'
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read, issues: write}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: JugnuCraft form monitor
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect the last 24 hours of results
+        run: |
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          mkdir -p results
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name | startswith(\"form-result-\")) | select(.expired | not) | select(.created_at >= \"$since\") | .id" > ids
+          while read -r id; do
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > a.zip
+            unzip -q a.zip -d "results/$id"
+          done < ids
+          node form-monitor/summary.js results | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post to the monitor issue
+        run: |
+          n=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body-file summary.md
+          else
+            gh issue create --title "$TITLE" --assignee "$GITHUB_REPOSITORY_OWNER" --body-file summary.md
+          fi

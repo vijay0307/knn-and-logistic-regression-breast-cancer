@@ -1,0 +1,6 @@
+{
+  "name": "jugnucraft-form-monitor",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "dependencies": { "playwright": "1.63.0" }
+}
